@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: safar-backend
+    runtime: docker
+    plan: free
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: DATABASE_URL
+        fromDatabase:
+          name: safar-db
+          property: connectionURI
+      - key: DB_USERNAME
+        fromDatabase:
+          name: safar-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: safar-db
+          property: password
+      - key: JWT_SECRET
+        generateValue: true
+      - key: OPENROUTE_API_KEY
+        sync: false
+      - key: WEATHER_API_KEY
+        sync: false
+      - key: FAST2SMS_API_KEY
+        sync: false
+      - key: SMS_ENABLED
+        value: "false"
+      - key: EMAIL_ENABLED
+        value: "false"
+
+databases:
+  - name: safar-db
+    plan: free
+    databaseName: safar_db
+    postgresMajorVersion: "16"

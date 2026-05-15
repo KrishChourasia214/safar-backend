@@ -35,15 +35,11 @@ public class RouteService {
     private final RouteHistoryRepository routeHistoryRepository;
     private final ObjectMapper objectMapper;
     
-    /**
-     * Analyze routes between origin and destination, scoring each for safety
-     */
     @Transactional
     public RouteAnalysisResponse analyzeRoutes(RouteAnalysisRequest request, User user) {
         log.info("Analyzing routes for user {}: {} -> {}", 
                 user.getId(), request.getOrigin(), request.getDestination());
         
-        // 1. Fetch route alternatives from maps service
         List<GoogleRouteDTO> rawRoutes = mapsClient.getRouteAlternatives(
                 request.getOrigin(),
                 request.getDestination(),
@@ -59,24 +55,24 @@ public class RouteService {
                     .build();
         }
         
-        // 2. Score each route
+        // 1. Score each route
         LocalTime currentTime = LocalTime.now();
-        List<ScoredRouteDTO> scoredRoutes = new ArrayList<>();
+        List<ScoreRouteDTO> scoredRoutes = new ArrayList<>();
         
         for (GoogleRouteDTO rawRoute : rawRoutes) {
             ScoreResult score = scoringEngine.scoreRoute(rawRoute.getEncodedPolyline(), currentTime);
             
-            ScoredRouteDTO scoredRoute = ScoredRouteDTO.builder()
+            ScoreRouteDTO scoredRoute = ScoreRouteDTO.builder()
                     .routeId(UUID.randomUUID())
                     .safetyScore(score.getSafetyScore())
-                    .safetyLabel(ScoredRouteDTO.getSafetyLabel(score.getSafetyScore()))
-                    .safetyColor(ScoredRouteDTO.getSafetyColor(score.getSafetyScore()))
+                    .safetyLabel(ScoreRouteDTO.getSafetyLabel(score.getSafetyScore()))
+                    .safetyColor(ScoreRouteDTO.getSafetyColor(score.getSafetyScore()))
                     .encodedPolyline(rawRoute.getEncodedPolyline())
-                    .duration(ScoredRouteDTO.Duration.builder()
+                    .duration(ScoreRouteDTO.Duration.builder()
                             .value(rawRoute.getDurationSeconds())
                             .text(rawRoute.getDurationText())
                             .build())
-                    .distance(ScoredRouteDTO.Distance.builder()
+                    .distance(ScoreRouteDTO.Distance.builder()
                             .value(rawRoute.getDistanceMeters())
                             .text(rawRoute.getDistanceText())
                             .build())
@@ -87,19 +83,46 @@ public class RouteService {
             scoredRoutes.add(scoredRoute);
         }
         
-        // 3. Sort by safety score (highest first) and assign ranks
+        // 2. Sort by safety score (highest first)
         scoredRoutes.sort((a, b) -> Double.compare(b.getSafetyScore(), a.getSafetyScore()));
-        for (int i = 0; i < scoredRoutes.size(); i++) {
-            scoredRoutes.get(i).setRank(i + 1);
-            scoredRoutes.get(i).setRecommended(i == 0);
+        
+        int totalRoutes = scoredRoutes.size();
+        double bestScore = scoredRoutes.get(0).getSafetyScore();
+        
+        // 3. Assign rank + style + comparison text
+        for (int i = 0; i < totalRoutes; i++) {
+            ScoreRouteDTO route = scoredRoutes.get(i);
+            int rank = i + 1;
+            
+            route.setRank(rank);
+            route.setRecommended(rank == 1);
+            
+            // Style based on RANK (not score) — guarantees visual difference
+            route.setStyle(ScoreRouteDTO.getRouteStyle(rank, totalRoutes));
+            
+            // Comparison text: "X% safer/less safe than best route"
+            if (rank == 1) {
+                route.setComparisonText("Safest route available");
+            } else {
+                double diff = bestScore - route.getSafetyScore();
+                double percentDiff = Math.round(diff * 1000.0) / 10.0;  // e.g., 0.03 → 3.0%
+                if (percentDiff < 1.0) {
+                    route.setComparisonText("Nearly as safe as best route");
+                } else {
+                    route.setComparisonText(String.format("%.1f%% less safe than recommended", percentDiff));
+                }
+            }
         }
         
         // 4. Save to history
         UUID analysisId = saveRouteHistory(request, scoredRoutes, user);
         
-        log.info("Route analysis complete. {} routes scored. Best score: {}", 
-                scoredRoutes.size(), 
-                scoredRoutes.isEmpty() ? "N/A" : scoredRoutes.get(0).getSafetyScore());
+        log.info("Route analysis complete. {} routes. Best: {} ({}), Worst: {} ({})", 
+                totalRoutes,
+                scoredRoutes.get(0).getSafetyScore(),
+                scoredRoutes.get(0).getStyle().getLineType(),
+                scoredRoutes.get(totalRoutes - 1).getSafetyScore(),
+                scoredRoutes.get(totalRoutes - 1).getStyle().getLineType());
         
         return RouteAnalysisResponse.builder()
                 .analysisId(analysisId)
@@ -109,9 +132,9 @@ public class RouteService {
     }
     
     private UUID saveRouteHistory(RouteAnalysisRequest request, 
-                                  List<ScoredRouteDTO> routes, User user) {
+                                  List<ScoreRouteDTO> routes, User user) {
         try {
-            ScoredRouteDTO recommended = routes.isEmpty() ? null : routes.get(0);
+            ScoreRouteDTO recommended = routes.isEmpty() ? null : routes.get(0);
             
             RouteHistory history = RouteHistory.builder()
                     .user(user)

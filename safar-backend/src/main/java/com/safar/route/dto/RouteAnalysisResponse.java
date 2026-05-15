@@ -16,5 +16,5 @@ import java.util.UUID;
 public class RouteAnalysisResponse {
     private UUID analysisId;
     private Instant analyzedAt;
-    private List<ScoredRouteDTO> routes;
+    private List<ScoreRouteDTO> routes;
 }
